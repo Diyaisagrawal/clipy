@@ -9,6 +9,7 @@ import {
   speechSecIn,
   toTimeline,
   tokensInCore,
+  mergeChunkTokens,
   trimToSpeech,
   type ChunkPlan,
   type SilenceSpan,
@@ -21,15 +22,21 @@ function assertTiles(plan: ChunkPlan[], total: number, maxSec: number) {
   for (const p of plan) {
     expect(p.extractDurSec).toBeLessThanOrEqual(maxSec + 1e-9);
     expect(p.extractStartSec).toBeGreaterThanOrEqual(0);
-    expect(p.extractStartSec + p.extractDurSec).toBeLessThanOrEqual(total + 1e-9);
+    expect(p.extractStartSec + p.extractDurSec).toBeLessThanOrEqual(
+      total + 1e-9,
+    );
   }
   expect(plan[0].keepStartSec).toBe(-Infinity);
   expect(plan[plan.length - 1].keepEndSec).toBe(Infinity);
   for (let i = 0; i + 1 < plan.length; i++) {
     expect(plan[i].keepEndSec).toBe(plan[i + 1].keepStartSec);
     // The core sits inside the extracted audio.
-    expect(plan[i + 1].keepStartSec).toBeGreaterThanOrEqual(plan[i + 1].extractStartSec);
-    expect(plan[i].keepEndSec).toBeLessThanOrEqual(plan[i].extractStartSec + plan[i].extractDurSec + 1e-9);
+    expect(plan[i + 1].keepStartSec).toBeGreaterThanOrEqual(
+      plan[i + 1].extractStartSec,
+    );
+    expect(plan[i].keepEndSec).toBeLessThanOrEqual(
+      plan[i].extractStartSec + plan[i].extractDurSec + 1e-9,
+    );
   }
 }
 
@@ -52,15 +59,20 @@ describe("parseSilencedetectOutput", () => {
 
   // ffmpeg prints these times with %g, so values under 1e-4 use exponent notation.
   it("reads a silence_start in exponent notation", () => {
-    const spans = parseSilencedetectOutput("silence_start: 1.5e-05\nsilence_end: 2.5 | silence_duration: 2.49998");
+    const spans = parseSilencedetectOutput(
+      "silence_start: 1.5e-05\nsilence_end: 2.5 | silence_duration: 2.49998",
+    );
     expect(spans).toHaveLength(1);
     expect(spans[0].startSec).toBeCloseTo(0.000015, 9);
     expect(spans[0].endSec).toBe(2.5);
   });
 
   it("clamps a negative silence_start in exponent notation to 0", () => {
-    const out = "silence_start: -6.25e-05\nsilence_end: 0.5 | silence_duration: 0.5000625";
-    expect(parseSilencedetectOutput(out)).toEqual([{ startSec: 0, endSec: 0.5 }]);
+    const out =
+      "silence_start: -6.25e-05\nsilence_end: 0.5 | silence_duration: 0.5000625";
+    expect(parseSilencedetectOutput(out)).toEqual([
+      { startSec: 0, endSec: 0.5 },
+    ]);
   });
 
   it("reads silence_end and silence_duration in exponent notation", () => {
@@ -73,8 +85,11 @@ describe("parseSilencedetectOutput", () => {
   });
 
   it("reads a positive exponent", () => {
-    const out = "silence_start: 1e+06\nsilence_end: 1.00001e+06 | silence_duration: 10";
-    expect(parseSilencedetectOutput(out)).toEqual([{ startSec: 1_000_000, endSec: 1_000_010 }]);
+    const out =
+      "silence_start: 1e+06\nsilence_end: 1.00001e+06 | silence_duration: 10";
+    expect(parseSilencedetectOutput(out)).toEqual([
+      { startSec: 1_000_000, endSec: 1_000_010 },
+    ]);
   });
 
   it("reads CRLF stderr, as ffmpeg writes it on Windows", () => {
@@ -96,12 +111,16 @@ describe("parseSilencedetectOutput", () => {
       "[silencedetect @ 0x1] silence_start: -0.02",
       "[silencedetect @ 0x1] silence_end: 0.5 | silence_duration: 0.52",
     ].join("\n");
-    expect(parseSilencedetectOutput(out)).toEqual([{ startSec: 0, endSec: 0.5 }]);
+    expect(parseSilencedetectOutput(out)).toEqual([
+      { startSec: 0, endSec: 0.5 },
+    ]);
   });
 
   it("derives the start from the duration when an end line has no start", () => {
     const out = "[silencedetect @ 0x1] silence_end: 4 | silence_duration: 1.5";
-    expect(parseSilencedetectOutput(out)).toEqual([{ startSec: 2.5, endSec: 4 }]);
+    expect(parseSilencedetectOutput(out)).toEqual([
+      { startSec: 2.5, endSec: 4 },
+    ]);
   });
 
   it("drops a zero-length span", () => {
@@ -120,13 +139,26 @@ describe("planChunks", () => {
 
   it("keeps a recording that fits as one piece", () => {
     const plan = planChunks([], 170, parakeet);
-    expect(plan).toEqual([{ index: 0, extractStartSec: 0, extractDurSec: 170, keepStartSec: -Infinity, keepEndSec: Infinity, hardCut: false }]);
+    expect(plan).toEqual([
+      {
+        index: 0,
+        extractStartSec: 0,
+        extractDurSec: 170,
+        keepStartSec: -Infinity,
+        keepEndSec: Infinity,
+        hardCut: false,
+      },
+    ]);
     expect(planChunks([], 0, parakeet)).toEqual([]);
   });
 
   it("rejects a non-positive target instead of looping forever", () => {
-    expect(() => planChunks([], 200, { ...parakeet, targetSec: 0 })).toThrow("chunk target must be a positive finite number");
-    expect(() => planChunks([], 200, { ...parakeet, targetSec: -1 })).toThrow("chunk target must be a positive finite number");
+    expect(() => planChunks([], 200, { ...parakeet, targetSec: 0 })).toThrow(
+      "chunk target must be a positive finite number",
+    );
+    expect(() => planChunks([], 200, { ...parakeet, targetSec: -1 })).toThrow(
+      "chunk target must be a positive finite number",
+    );
   });
 
   it("cuts inside the silence nearest the target", () => {
@@ -148,7 +180,10 @@ describe("planChunks", () => {
 
   it("uses the earlier silence when two cuts are equally close to the target", () => {
     const plan = planChunks(
-      [{ startSec: 10.5, endSec: 11.5 }, { startSec: 8.5, endSec: 9.5 }],
+      [
+        { startSec: 10.5, endSec: 11.5 },
+        { startSec: 8.5, endSec: 9.5 },
+      ],
       30,
       { targetSec: 10, maxSec: 14, overlapSec: 0, minSec: 2 },
     );
@@ -173,7 +208,8 @@ describe("planChunks", () => {
   it("keeps Whisper pieces under 30 s with no overlap", () => {
     const opts = LOCAL_CHUNKING.multilingual;
     const silences: SilenceSpan[] = [];
-    for (let t = 7; t < 600; t += 9) silences.push({ startSec: t, endSec: t + 0.6 });
+    for (let t = 7; t < 600; t += 9)
+      silences.push({ startSec: t, endSec: t + 0.6 });
     const plan = planChunks(silences, 600, opts);
     assertTiles(plan, 600, opts.maxSec);
     for (const p of plan) {
@@ -184,12 +220,14 @@ describe("planChunks", () => {
 
   it("holds the limit across many random silence layouts", () => {
     let seed = 7;
-    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+    const rnd = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
     for (let run = 0; run < 200; run++) {
       const total = 30 + rnd() * 4000;
       const silences: SilenceSpan[] = [];
-      for (let t = rnd() * 50; t < total; t += 5 + rnd() * 300) silences.push({ startSec: t, endSec: t + 0.4 + rnd() * 3 });
-      for (const opts of Object.values(LOCAL_CHUNKING)) assertTiles(planChunks(silences, total, opts), total, opts.maxSec);
+      for (let t = rnd() * 50; t < total; t += 5 + rnd() * 300)
+        silences.push({ startSec: t, endSec: t + 0.4 + rnd() * 3 });
+      for (const opts of Object.values(LOCAL_CHUNKING))
+        assertTiles(planChunks(silences, total, opts), total, opts.maxSec);
     }
   });
 });
@@ -212,7 +250,11 @@ describe("speechSecIn and trimToSpeech", () => {
 
 describe("mergePieces", () => {
   it("offsets each piece, keeps each overlapped segment once, and never overlaps", () => {
-    const plan = planChunks([{ startSec: 129, endSec: 131 }], 250, LOCAL_CHUNKING["english-fast"]);
+    const plan = planChunks(
+      [{ startSec: 129, endSec: 131 }],
+      250,
+      LOCAL_CHUNKING["english-fast"],
+    );
     expect(plan).toHaveLength(2);
     const [a, b] = plan;
     expect(a.keepEndSec).toBe(130);
@@ -244,7 +286,15 @@ describe("mergePieces", () => {
 
   it("nudges overlapping segments apart", () => {
     const plan = planChunks([], 10, LOCAL_CHUNKING["english-fast"]);
-    const merged = mergePieces([{ plan: plan[0], segments: [{ start: 1, end: 3, text: "a" }, { start: 2.5, end: 4, text: "b" }] }]);
+    const merged = mergePieces([
+      {
+        plan: plan[0],
+        segments: [
+          { start: 1, end: 3, text: "a" },
+          { start: 2.5, end: 4, text: "b" },
+        ],
+      },
+    ]);
     expect(merged[1]).toEqual({ startMs: 3000, endMs: 4000, text: "b" });
   });
 
@@ -271,25 +321,49 @@ describe("mergePieces", () => {
       const rnd = seededRandom(seed);
       const total = 1 + rnd() * 1500;
       const silences: SilenceSpan[] = [];
-      for (let t = rnd() * 50; t < total; t += 2 + rnd() * 120) silences.push({ startSec: t, endSec: t + 0.2 + rnd() * 3 });
+      for (let t = rnd() * 50; t < total; t += 2 + rnd() * 120)
+        silences.push({ startSec: t, endSec: t + 0.2 + rnd() * 3 });
       for (const [model, opts] of Object.entries(LOCAL_CHUNKING)) {
-        const pieces = planChunks(silences, total, opts).map((plan) => ({ plan, segments: madeUpSegments(rnd, plan.extractDurSec) }));
-        const problem = timelineProblem(mergePieces(pieces), Math.round(total * 1000));
+        const pieces = planChunks(silences, total, opts).map((plan) => ({
+          plan,
+          segments: madeUpSegments(rnd, plan.extractDurSec),
+        }));
+        const problem = timelineProblem(
+          mergePieces(pieces),
+          Math.round(total * 1000),
+        );
         expect(problem, `seed ${seed}, ${model}`).toBeNull();
       }
     }
   });
 
   it("clamps segments to the audio each piece was given", () => {
-    const plan = planChunks([{ startSec: 129, endSec: 131 }], 250, LOCAL_CHUNKING["english-fast"]);
+    const plan = planChunks(
+      [{ startSec: 129, endSec: 131 }],
+      250,
+      LOCAL_CHUNKING["english-fast"],
+    );
     const [a, b] = plan;
     const merged = mergePieces([
       { plan: a, segments: [{ start: -0.4, end: 1, text: "before zero" }] },
-      { plan: b, segments: [{ start: b.extractDurSec - 1, end: b.extractDurSec + 2, text: "past the end" }] },
+      {
+        plan: b,
+        segments: [
+          {
+            start: b.extractDurSec - 1,
+            end: b.extractDurSec + 2,
+            text: "past the end",
+          },
+        ],
+      },
     ]);
     expect(merged).toEqual([
       { startMs: 0, endMs: 1000, text: "before zero" },
-      { startMs: Math.round((b.extractStartSec + b.extractDurSec - 1) * 1000), endMs: 250000, text: "past the end" },
+      {
+        startMs: Math.round((b.extractStartSec + b.extractDurSec - 1) * 1000),
+        endMs: 250000,
+        text: "past the end",
+      },
     ]);
   });
 
@@ -309,7 +383,14 @@ describe("mergePieces", () => {
   });
 
   it("shifts and clamps a piece's words like its segment", () => {
-    const plan: ChunkPlan = { index: 1, extractStartSec: 100, extractDurSec: 10, keepStartSec: 100, keepEndSec: 110, hardCut: false };
+    const plan: ChunkPlan = {
+      index: 1,
+      extractStartSec: 100,
+      extractDurSec: 10,
+      keepStartSec: 100,
+      keepEndSec: 110,
+      hardCut: false,
+    };
     const merged = mergePieces([
       {
         plan,
@@ -367,7 +448,11 @@ describe("mergePieces", () => {
         ],
       },
     ]);
-    expect(merged.map((s) => s.text)).toEqual(["at the start", "inside", "at the end"]);
+    expect(merged.map((s) => s.text)).toEqual([
+      "at the start",
+      "inside",
+      "at the end",
+    ]);
   });
 });
 
@@ -394,7 +479,9 @@ describe("toTimeline", () => {
       { start: 1, end: 1.5, text: "hi" },
       { start: 9, end: 9, text: "bye." },
     ];
-    expect(toTimeline(segs, 4)).toEqual([{ startMs: 1000, endMs: 1500, text: "hi" }]);
+    expect(toTimeline(segs, 4)).toEqual([
+      { startMs: 1000, endMs: 1500, text: "hi" },
+    ]);
   });
 });
 
@@ -408,33 +495,49 @@ function seededRandom(seed: number): () => number {
  * Segments relative to one piece's audio, all inside it. A segment often
  * starts before the previous one ends, as engine output can.
  */
-function madeUpSegments(rnd: () => number, durSec: number): Array<{ start: number; end: number; text: string }> {
+function madeUpSegments(
+  rnd: () => number,
+  durSec: number,
+): Array<{ start: number; end: number; text: string }> {
   const segs: Array<{ start: number; end: number; text: string }> = [];
   let start = rnd() * 2;
   while (start < durSec) {
     const len = 0.1 + rnd() * 6;
-    segs.push({ start, end: Math.min(durSec, start + len), text: `w${segs.length}` });
+    segs.push({
+      start,
+      end: Math.min(durSec, start + len),
+      text: `w${segs.length}`,
+    });
     start += rnd() * len * 1.5;
   }
   return segs;
 }
 
 /** The first way the merged timeline breaks its promise, or null. */
-function timelineProblem(segs: Array<{ startMs: number; endMs: number }>, totalMs: number): string | null {
+function timelineProblem(
+  segs: Array<{ startMs: number; endMs: number }>,
+  totalMs: number,
+): string | null {
   for (let i = 0; i < segs.length; i++) {
     const { startMs, endMs } = segs[i];
     if (startMs < 0) return `segment ${i} starts at ${startMs} ms`;
-    if (endMs < startMs) return `segment ${i} ends at ${endMs} ms, before its start ${startMs} ms`;
-    if (endMs > totalMs) return `segment ${i} ends at ${endMs} ms, after the recording (${totalMs} ms)`;
+    if (endMs < startMs)
+      return `segment ${i} ends at ${endMs} ms, before its start ${startMs} ms`;
+    if (endMs > totalMs)
+      return `segment ${i} ends at ${endMs} ms, after the recording (${totalMs} ms)`;
     // Not before the previous end also means sorted by start.
-    if (i > 0 && startMs < segs[i - 1].endMs) return `segment ${i} starts at ${startMs} ms, before segment ${i - 1} ends at ${segs[i - 1].endMs} ms`;
+    if (i > 0 && startMs < segs[i - 1].endMs)
+      return `segment ${i} starts at ${startMs} ms, before segment ${i - 1} ends at ${segs[i - 1].endMs} ms`;
   }
   return null;
 }
 
 describe("grouping", () => {
   it("groups tokens at pauses", () => {
-    const segs = groupTokensIntoSegments([" Hello", " world", ".", " Next", " one"], [0.1, 0.4, 0.6, 2.0, 2.3]);
+    const segs = groupTokensIntoSegments(
+      [" Hello", " world", ".", " Next", " one"],
+      [0.1, 0.4, 0.6, 2.0, 2.3],
+    );
     expect(segs.map((s) => s.text)).toEqual(["Hello world.", "Next one"]);
     expect(segs[0].start).toBe(0.1);
     expect(segs[1].start).toBe(2.0);
@@ -442,7 +545,10 @@ describe("grouping", () => {
   });
 
   it("keeps a full stop emitted after the pause with its sentence", () => {
-    const segs = groupTokensIntoSegments([" Done", ".", " Next"], [1.0, 2.5, 2.6]);
+    const segs = groupTokensIntoSegments(
+      [" Done", ".", " Next"],
+      [1.0, 2.5, 2.6],
+    );
     expect(segs.map((s) => s.text)).toEqual(["Done.", "Next"]);
     expect(segs[0].end).toBeCloseTo(1.4);
   });
@@ -460,15 +566,24 @@ describe("grouping", () => {
   });
 
   it("ignores non-finite initial timestamps instead of producing NaN segments", () => {
-    const segs = groupTokensIntoSegments([" Hello", " world"], [Number.NaN, 0.5]);
+    const segs = groupTokensIntoSegments(
+      [" Hello", " world"],
+      [Number.NaN, 0.5],
+    );
     expect(segs).toEqual([{ start: 0, end: 0.9, text: "Hello world" }]);
 
-    const infSegs = groupTokensIntoSegments([" Hello", " world"], [Number.POSITIVE_INFINITY, 0.5]);
+    const infSegs = groupTokensIntoSegments(
+      [" Hello", " world"],
+      [Number.POSITIVE_INFINITY, 0.5],
+    );
     expect(infSegs).toEqual([{ start: 0, end: 0.9, text: "Hello world" }]);
   });
 
   it("skips leading empty or whitespace-only tokens before anchoring a segment start", () => {
-    const segs = groupTokensIntoSegments(["", " ", "Hello", " world"], [0, 0.1, 0.5, 0.8]);
+    const segs = groupTokensIntoSegments(
+      ["", " ", "Hello", " world"],
+      [0, 0.1, 0.5, 0.8],
+    );
     expect(segs).toHaveLength(1);
     expect(segs[0].start).toBe(0.5);
     expect(segs[0].end).toBeCloseTo(1.2);
@@ -476,12 +591,171 @@ describe("grouping", () => {
   });
 
   it("assigns each token to the piece whose core holds it", () => {
-    const [a, b] = planChunks([{ startSec: 129, endSec: 131 }], 250, LOCAL_CHUNKING["english-fast"]);
+    const [a, b] = planChunks(
+      [{ startSec: 129, endSec: 131 }],
+      250,
+      LOCAL_CHUNKING["english-fast"],
+    );
     // A sentence running across the cut at 130 s, seen by both pieces.
-    const fromA = tokensInCore(a, [" one", " two", " three"], [128, 129.5, 131]);
-    const fromB = tokensInCore(b, [" one", " two", " three"], [128 - 127.5, 129.5 - 127.5, 131 - 127.5]);
-    expect(fromA).toEqual([{ token: " one", t: 128 }, { token: " two", t: 129.5 }]);
+    const fromA = tokensInCore(
+      a,
+      [" one", " two", " three"],
+      [128, 129.5, 131],
+    );
+    const fromB = tokensInCore(
+      b,
+      [" one", " two", " three"],
+      [128 - 127.5, 129.5 - 127.5, 131 - 127.5],
+    );
+    expect(fromA).toEqual([
+      { token: " one", t: 128 },
+      { token: " two", t: 129.5 },
+    ]);
     expect(fromB).toEqual([{ token: " three", t: 131 }]);
+  });
+
+  it("reproduces a dropped word when adjacent chunks disagree across the boundary", () => {
+    const [a, b] = planChunks(
+      [{ startSec: 129, endSec: 131 }],
+      250,
+      LOCAL_CHUNKING["english-fast"],
+    );
+
+    // Both chunks hear "Click Save now", but disagree about Save's timestamp.
+    const merged = mergeChunkTokens([
+      {
+        plan: a,
+        tokens: [" Click", " Save", " now"],
+        timestamps: [129.5, 130.02, 130.5],
+      },
+      {
+        plan: b,
+        tokens: [" Click", " Save", " now"],
+        timestamps: [2, 2.48, 3],
+      },
+    ]);
+
+    expect(merged.map((x) => x.token)).toEqual([" Click", " Save", " now"]);
+  });
+
+  it("reproduces a duplicated word when adjacent chunks disagree across the boundary", () => {
+    const [a, b] = planChunks(
+      [{ startSec: 129, endSec: 131 }],
+      250,
+      LOCAL_CHUNKING["english-fast"],
+    );
+
+    const merged = mergeChunkTokens([
+      {
+        plan: a,
+        tokens: [" Click", " Save", " now"],
+        timestamps: [129.5, 129.98, 130.5],
+      },
+      {
+        plan: b,
+        tokens: [" Click", " Save", " now"],
+        timestamps: [2, 2.52, 3],
+      },
+    ]);
+
+    expect(merged.map((x) => x.token)).toEqual([" Click", " Save", " now"]);
+  });
+
+  it("preserves genuine repeated words across a chunk boundary", () => {
+    const [a, b] = planChunks(
+      [{ startSec: 129, endSec: 131 }],
+      250,
+      LOCAL_CHUNKING["english-fast"],
+    );
+
+    const merged = mergeChunkTokens([
+      {
+        plan: a,
+        tokens: [" yes", " yes"],
+        timestamps: [129.7, 130.1],
+      },
+      {
+        plan: b,
+        tokens: [" yes", " yes"],
+        timestamps: [2.2, 2.6],
+      },
+    ]);
+
+    expect(merged.map((x) => x.token)).toEqual([" yes", " yes"]);
+  });
+
+  it("matches repeated tokens to the closest timestamp", () => {
+    const [a, b] = planChunks(
+      [{ startSec: 129, endSec: 131 }],
+      250,
+      LOCAL_CHUNKING["english-fast"],
+    );
+
+    const merged = mergeChunkTokens([
+      {
+        plan: a,
+        tokens: [" yes", " yes"],
+        timestamps: [129.9, 130.3],
+      },
+      {
+        plan: b,
+        tokens: [" yes"],
+        timestamps: [2.8],
+      },
+    ]);
+
+    expect(merged.map((x) => x.token)).toEqual([" yes", " yes"]);
+    expect(merged[0].t).toBeCloseTo(129.9);
+    expect(merged[1].t).toBeCloseTo(130.3);
+  });
+
+  it("reconciles tokens across three consecutive chunks", () => {
+    const plans: ChunkPlan[] = [
+      {
+        index: 0,
+        extractStartSec: 0,
+        extractDurSec: 10,
+        keepStartSec: 0,
+        keepEndSec: 5,
+        hardCut: false,
+      },
+      {
+        index: 1,
+        extractStartSec: 4,
+        extractDurSec: 10,
+        keepStartSec: 5,
+        keepEndSec: 9,
+        hardCut: false,
+      },
+      {
+        index: 2,
+        extractStartSec: 8,
+        extractDurSec: 10,
+        keepStartSec: 9,
+        keepEndSec: 18,
+        hardCut: false,
+      },
+    ];
+
+    const merged = mergeChunkTokens([
+      {
+        plan: plans[0],
+        tokens: [" hello", " world"],
+        timestamps: [4.5, 5.02],
+      },
+      {
+        plan: plans[1],
+        tokens: [" hello", " world", " again"],
+        timestamps: [0.5, 1.02, 5.5],
+      },
+      {
+        plan: plans[2],
+        tokens: [" world", " again"],
+        timestamps: [0.98, 1.5],
+      },
+    ]);
+
+    expect(merged.map((x) => x.token)).toEqual([" hello", " world", " again"]);
   });
 
   it("groups words at sentence ends and pauses", () => {
@@ -527,8 +801,13 @@ describe("grouping", () => {
   });
 
   it("keeps the space before a word that starts with a dot, such as a file name", () => {
-    const at = (text: string, start: number) => ({ start, end: start + 0.3, text });
-    const text = (words: string[]) => groupWordsIntoSegments(words.map((w, i) => at(w, i * 0.3)))[0].text;
+    const at = (text: string, start: number) => ({
+      start,
+      end: start + 0.3,
+      text,
+    });
+    const text = (words: string[]) =>
+      groupWordsIntoSegments(words.map((w, i) => at(w, i * 0.3)))[0].text;
     expect(text(["Open", "the", ".env", "file"])).toBe("Open the .env file");
     expect(text(["It's", "a", ".NET", "app."])).toBe("It's a .NET app.");
     expect(text(["about", ".5", "seconds"])).toBe("about .5 seconds");
@@ -536,8 +815,13 @@ describe("grouping", () => {
   });
 
   it("still joins punctuation that arrives as its own word", () => {
-    const at = (text: string, start: number) => ({ start, end: start + 0.3, text });
-    const text = (words: string[]) => groupWordsIntoSegments(words.map((w, i) => at(w, i * 0.3)))[0].text;
+    const at = (text: string, start: number) => ({
+      start,
+      end: start + 0.3,
+      text,
+    });
+    const text = (words: string[]) =>
+      groupWordsIntoSegments(words.map((w, i) => at(w, i * 0.3)))[0].text;
     expect(text(["Yes", ",", "and", "no", "."])).toBe("Yes, and no.");
     expect(text(["wait", "...", "what", "?!"])).toBe("wait... what?!");
     expect(text(["Note", ":", "done", ";", "next"])).toBe("Note: done; next");
@@ -582,7 +866,12 @@ describe("grouping", () => {
       { start: 1.6, end: 2.0, text: "Outro" },
     ];
     expect(groupWordsIntoSegments(words)).toEqual([
-      { start: 0, end: 0.5, text: "Intro", words: [{ start: 0, end: 0.5, text: "Intro" }] },
+      {
+        start: 0,
+        end: 0.5,
+        text: "Intro",
+        words: [{ start: 0, end: 0.5, text: "Intro" }],
+      },
       {
         start: 0.6,
         end: 1.5,
@@ -593,7 +882,12 @@ describe("grouping", () => {
           { start: 1.1, end: 1.5, text: "there." },
         ],
       },
-      { start: 1.6, end: 2.0, text: "Outro", words: [{ start: 1.6, end: 2, text: "Outro" }] },
+      {
+        start: 1.6,
+        end: 2.0,
+        text: "Outro",
+        words: [{ start: 1.6, end: 2, text: "Outro" }],
+      },
     ]);
   });
 
@@ -605,7 +899,7 @@ describe("grouping", () => {
     "終わり！",
     "終わり？",
     "wait…",
-    'done.”',
+    "done.”",
     "done.’",
     'done."',
     "done.)",
@@ -619,33 +913,49 @@ describe("grouping", () => {
       { start: 0, end: 3, text },
       { start: 3.1, end: 3.5, text: "Next" },
     ];
-    expect(groupWordsIntoSegments(words).map((segment) => segment.text)).toEqual([text, "Next"]);
+    expect(
+      groupWordsIntoSegments(words).map((segment) => segment.text),
+    ).toEqual([text, "Next"]);
   });
 
-  it.each(["。", "！", "？"])("breaks at %s after three seconds of Japanese speech", (mark) => {
-    const words = [
-      { start: 0.1, end: 1.1, text: "まだ" },
-      { start: 1.1, end: 3.2, text: "です" + mark },
-      { start: 3.3, end: 3.8, text: "次" },
-    ];
-    expect(groupWordsForLanguage(words, "ja-JP")).toEqual([
-      {
-        start: 0.1,
-        end: 3.2,
-        text: "まだです" + mark,
-        words: [
-          { start: 0.1, end: 1.1, text: "まだ" },
-          { start: 1.1, end: 3.2, text: "です" + mark },
-        ],
-      },
-      { start: 3.3, end: 3.8, text: "次", words: [{ start: 3.3, end: 3.8, text: "次" }] },
-    ]);
-  });
+  it.each(["。", "！", "？"])(
+    "breaks at %s after three seconds of Japanese speech",
+    (mark) => {
+      const words = [
+        { start: 0.1, end: 1.1, text: "まだ" },
+        { start: 1.1, end: 3.2, text: "です" + mark },
+        { start: 3.3, end: 3.8, text: "次" },
+      ];
+      expect(groupWordsForLanguage(words, "ja-JP")).toEqual([
+        {
+          start: 0.1,
+          end: 3.2,
+          text: "まだです" + mark,
+          words: [
+            { start: 0.1, end: 1.1, text: "まだ" },
+            { start: 1.1, end: 3.2, text: "です" + mark },
+          ],
+        },
+        {
+          start: 3.3,
+          end: 3.8,
+          text: "次",
+          words: [{ start: 3.3, end: 3.8, text: "次" }],
+        },
+      ]);
+    },
+  );
 
   it("uses timed tokens if the full transcript disagrees, even after a matching prefix", () => {
-    const words = ["省", "下", "8", "0", "%"].map((text, i) => ({ text, start: i / 5, end: (i + 1) / 5 }));
+    const words = ["省", "下", "8", "0", "%"].map((text, i) => ({
+      text,
+      start: i / 5,
+      end: (i + 1) / 5,
+    }));
     for (const language of ["ZH_hant", "cmn", "yue"]) {
-      expect(groupWordsForLanguage(words, language, "省 下80%额外")).toEqual([{ start: 0, end: 1, text: "省下80%", words }]);
+      expect(groupWordsForLanguage(words, language, "省 下80%额外")).toEqual([
+        { start: 0, end: 1, text: "省下80%", words },
+      ]);
     }
   });
 
@@ -656,7 +966,12 @@ describe("grouping", () => {
     ["ko-KR", "화면을", "여세요", "화면을 여세요"],
     ["und", "read", "on", "read on"],
   ])("groups bare words for %s", (language, first, second, expected) => {
-    const words = [{ start: 0, end: 0.5, text: first }, { start: 0.5, end: 1, text: second }];
-    expect(groupWordsForLanguage(words, language)).toEqual([{ start: 0, end: 1, text: expected, words }]);
+    const words = [
+      { start: 0, end: 0.5, text: first },
+      { start: 0.5, end: 1, text: second },
+    ];
+    expect(groupWordsForLanguage(words, language)).toEqual([
+      { start: 0, end: 1, text: expected, words },
+    ]);
   });
 });
