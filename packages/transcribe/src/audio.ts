@@ -359,23 +359,53 @@ export function wavFromPcm(pcm: Buffer, sampleRate = SAMPLE_RATE): Buffer {
 }
 
 /** Cut [startSec, startSec + durSec) out of a 16-bit mono WAV as its own WAV file in memory. */
-export async function readWavSlice(path: string, info: WavInfo, startSec: number, durSec: number): Promise<Buffer> {
+export async function readWavSlice(
+  path: string,
+  info: WavInfo,
+  startSec: number,
+  durSec: number,
+): Promise<Buffer> {
   const frame = info.channels * (info.bitsPerSample / 8);
-  const startByte = Math.min(info.dataBytes, Math.max(0, Math.round(startSec * info.sampleRate)) * frame);
-  const endByte = Math.min(info.dataBytes, Math.round((startSec + durSec) * info.sampleRate) * frame);
+
+  // Only include complete PCM frames. Ignore any incomplete trailing frame.
+  const alignedDataBytes = Math.floor(info.dataBytes / frame) * frame;
+
+  const startByte = Math.min(
+    alignedDataBytes,
+    Math.max(0, Math.round(startSec * info.sampleRate)) * frame,
+  );
+
+  const endByte = Math.min(
+    alignedDataBytes,
+    Math.round((startSec + durSec) * info.sampleRate) * frame,
+  );
+
   const len = Math.max(0, endByte - startByte);
   const pcm = Buffer.alloc(len);
+
   const fh = await open(path, "r");
   try {
     let filled = 0;
     while (filled < len) {
-      const { bytesRead } = await fh.read(pcm, filled, len - filled, info.dataOffset + startByte + filled);
-      if (bytesRead === 0) throw new Error(`unexpected end of audio in ${path}: read ${filled} of ${len} bytes`);
+      const { bytesRead } = await fh.read(
+        pcm,
+        filled,
+        len - filled,
+        info.dataOffset + startByte + filled,
+      );
+
+      if (bytesRead === 0) {
+        throw new Error(
+          `unexpected end of audio in ${path}: read ${filled} of ${len} bytes`,
+        );
+      }
+
       filled += bytesRead;
     }
   } finally {
     await fh.close();
   }
+
   return wavFromPcm(pcm, info.sampleRate);
 }
 

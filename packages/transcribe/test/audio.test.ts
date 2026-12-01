@@ -304,6 +304,24 @@ describe("readWavSlice", () => {
     await truncate(short, 44 + 16_000);
     await expect(readWavSlice(short, info, 0, 1)).rejects.toThrow(/unexpected end of audio/);
   });
+  it("ignores an incomplete trailing PCM frame in a truncated WAV", async () => {
+    const truncated = join(dir, "slice-unaligned.wav");
+    const originalPcm = Buffer.from(
+      Array.from({ length: 16_000 }, (_, i) => (i % 251) + 1),
+    );
+
+    await writeFile(truncated, wavFromPcm(originalPcm));
+    await truncate(truncated, 44 + 15_999);
+
+    const info = await readWavInfo(truncated);
+
+    expect(info.dataBytes).toBe(15_999);
+
+    const slice = await readWavSlice(truncated, info, 0, 1);
+
+    expect(slice.readUInt32LE(40)).toBe(15_998);
+    expect(slice.subarray(44)).toEqual(originalPcm.subarray(0, 15_998));
+  });
 });
 
 describe("transcribe with transcription off", () => {
